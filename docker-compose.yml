@@ -1,0 +1,28 @@
+services:
+  meloniq:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: meloniq
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      # Bind only to localhost so raw HTTP is never exposed directly to LAN/WAN
+      - "127.0.0.1:${PORT:-5000}:${PORT:-5000}"
+
+  # Optional sidecar: run with `docker compose --profile tunnel up -d --build`
+  # In Cloudflare Zero Trust, point your public hostname to http://meloniq:5000
+  # (or http://127.0.0.1:5000 if running cloudflared directly on the host).
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: meloniq-tunnel
+    profiles:
+      - tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      meloniq:
+        condition: service_healthy

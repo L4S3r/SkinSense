@@ -1,5 +1,6 @@
 import React from "react";
 import SoapRecommendationCard from "./SoapRecommendationCard";
+import { getApiEndpoint } from "../config/api";
 
 const SKIN_TYPE_LABELS = {
   oily: "Oily",
@@ -135,6 +136,7 @@ export default function ReportPanel({
               <SoapRecommendationCard
                 key={item.id || item.soap?.id || index}
                 recommendation={item}
+                getApiEndpoint={getApiEndpoint}
               />
             ))}
           </div>

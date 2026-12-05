@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
@@ -6,18 +6,33 @@ import ScanPanel from "./components/ScanPanel";
 import ReportPanel from "./components/ReportPanel";
 import ErrorPanel from "./components/ErrorPanel";
 import PdfExportTemplate from "./components/PdfExportTemplate";
-import { getWebSocketUrl } from "./config/api";
+import { getApiEndpoint } from "./config/api";
 import { downloadReportAsPDF } from "./utils/pdfExporter";
 import { validateImagePreflight } from "./utils/imagePreflight";
 
+function getCameraErrorMessage(err) {
+  if (typeof window !== "undefined" && !window.isSecureContext) {
+    return "Camera requires HTTPS on mobile browsers. Use Upload photo below or open over HTTPS.";
+  }
+  const name = err?.name || "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Camera permission denied — enable it in browser settings or use Upload photo below.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "No camera found on this device — use Upload photo below.";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "Camera is in use by another app. Close it and tap Enable camera, or use Upload photo.";
+  }
+  return "Live camera unavailable in this browser — use Upload photo below to take or pick a selfie.";
+}
+
 export default function App() {
-  const [isDisplay] = useState(() => {
-    return typeof window !== "undefined" && new URLSearchParams(window.location.search).has("display");
-  });
   const [stream, setStream] = useState(null);
   const [viewfinderStatus, setViewfinderStatus] = useState("Requesting camera access…");
   const [viewfinderStatusVisible, setViewfinderStatusVisible] = useState(true);
   const [cameraAllowed, setCameraAllowed] = useState(false);
+  const [isFrontCamera, setIsFrontCamera] = useState(true);
   const [capturedImage, setCapturedImage] = useState(null);
   const [lastCapturedPhoto, setLastCapturedPhoto] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -27,13 +42,14 @@ export default function App() {
   const [flashActive, setFlashActive] = useState(false);
   const [revealActive, setRevealActive] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [wsStatusText, setWsStatusText] = useState("Connecting to scanner…");
   const [backdropActive, setBackdropActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [preflightError, setPreflightError] = useState(null);
   const [preflightWarning, setPreflightWarning] = useState(null);
   const [isValidatingFile, setIsValidatingFile] = useState(false);
 
+  const streamRef = useRef(null);
+  const viewfinderRef = useRef(null);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const reportRef = useRef(null);
@@ -42,6 +58,50 @@ export default function App() {
   const handleDownloadPdf = () => {
     downloadReportAsPDF(report, pdfTemplateRef, setIsExportingPdf);
   };
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    setStream(null);
+    setCameraAllowed(false);
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    stopCamera();
+    setReport(null);
+    setError(null);
+    setCapturedImage(null);
+    setViewfinderStatus("Requesting camera access…");
+    setViewfinderStatusVisible(true);
+    setCameraAllowed(false);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setViewfinderStatus(getCameraErrorMessage());
+      setViewfinderStatusVisible(true);
+      return;
+    }
+
+    try {
+      const mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 1920 } },
+        audio: false,
+      });
+      const videoTrack = mediaStream.getVideoTracks()[0];
+      const facingMode = videoTrack?.getSettings?.()?.facingMode;
+      setIsFrontCamera(facingMode !== "environment");
+      streamRef.current = mediaStream;
+      setStream(mediaStream);
+      setViewfinderStatusVisible(false);
+      setCameraAllowed(true);
+    } catch (err) {
+      console.error("Camera error:", err);
+      setViewfinderStatus(getCameraErrorMessage(err));
+      setViewfinderStatusVisible(true);
+      setCameraAllowed(false);
+    }
+  }, [stopCamera]);
 
   useEffect(() => {
     const skinType = (report?.skinType || report?.skin_type || "unclear").toLowerCase();
@@ -59,8 +119,7 @@ export default function App() {
       "bg-sensitive",
       "bg-normal",
       "bg-unclear",
-      "is-scanning",
-      "display-mode"
+      "is-scanning"
     );
 
     if (report && skinType !== "unclear") {
@@ -69,10 +128,6 @@ export default function App() {
 
     if (isScanning) {
       document.body.classList.add("is-scanning");
-    }
-
-    if (isDisplay) {
-      document.body.classList.add("display-mode");
     }
 
     return () => {
@@ -84,11 +139,10 @@ export default function App() {
         "bg-sensitive",
         "bg-normal",
         "bg-unclear",
-        "is-scanning",
-        "display-mode"
+        "is-scanning"
       );
     };
-  }, [report, isScanning, isDisplay]);
+  }, [report, isScanning]);
 
   useEffect(() => {
     if (report) {
@@ -106,106 +160,31 @@ export default function App() {
         setBackdropActive(true);
       });
       return () => cancelAnimationFrame(frame);
-    } else {
-      setBackdropActive(false);
     }
+    setBackdropActive(false);
   }, [report, isScanning]);
 
   useEffect(() => {
-    if (!isDisplay) return;
-
-    let ws = null;
-    let reconnectTimeout = null;
-
-    const connectDisplaySocket = () => {
-      const wsUrl = getWebSocketUrl("/ws/display");
-      ws = new WebSocket(wsUrl);
-
-      ws.addEventListener("open", () => {
-        setReport((prev) => {
-          if (!prev) {
-            setWsStatusText("Ready — waiting for the next scan…");
-            setViewfinderStatusVisible(true);
-          }
-          return prev;
-        });
-      });
-
-      ws.addEventListener("message", (event) => {
-        let msg;
-        try {
-          msg = JSON.parse(event.data);
-        } catch {
-          return;
-        }
-
-        if (msg.type === "hello") {
-          setReport((prev) => {
-            if (!prev) {
-              setWsStatusText("Ready — waiting for the next scan…");
-              setViewfinderStatusVisible(true);
-            }
-            return prev;
-          });
-        } else if (msg.type === "report") {
-          handleDisplayReport(msg.report, msg.image);
-        }
-      });
-
-      ws.addEventListener("close", () => {
-        setReport((prev) => {
-          if (!prev) {
-            setWsStatusText("Reconnecting…");
-            setViewfinderStatusVisible(true);
-          }
-          return prev;
-        });
-        reconnectTimeout = setTimeout(connectDisplaySocket, 2000);
-      });
-
-      ws.addEventListener("error", () => {
-        ws.close();
-      });
-    };
-
-    const handleDisplayReport = (newReport, newImage) => {
-      window.scrollTo({ top: 0 });
-      setReport(null);
-      if (newImage) {
-        setCapturedImage(newImage);
-        setLastCapturedPhoto(newImage);
-        triggerShutterFlash();
-      }
-      setIsScanning(true);
-      setViewfinderStatusVisible(false);
-
-      setTimeout(() => {
-        setMorphActive(true);
-        setTimeout(() => {
-          setIsScanning(false);
-          setReport(newReport);
-        }, 200);
-        setTimeout(() => {
-          setMorphActive(false);
-        }, 800);
-      }, 1600);
-    };
-
-    connectDisplaySocket();
-
-    return () => {
-      if (ws) ws.close();
-      if (reconnectTimeout) clearTimeout(reconnectTimeout);
-    };
-  }, [isDisplay]);
-
-  useEffect(() => {
-    if (isDisplay) return;
     startCamera();
     return () => {
       stopCamera();
     };
-  }, [isDisplay]);
+  }, [startCamera, stopCamera]);
+
+  // Release mobile camera hardware when the tab/app goes to background
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.hidden && streamRef.current) {
+        stopCamera();
+        if (!capturedImage && !report && !selectedFile) {
+          setViewfinderStatus("Camera paused while in background.");
+          setViewfinderStatusVisible(true);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [stopCamera, capturedImage, report, selectedFile]);
 
   useEffect(() => {
     if (videoRef.current && stream) {
@@ -224,38 +203,8 @@ export default function App() {
     setTimeout(() => setFlashActive(false), 450);
   };
 
-  const startCamera = async () => {
-    setReport(null);
-    setError(null);
-    setCapturedImage(null);
-    setViewfinderStatus("Requesting camera access…");
-    setViewfinderStatusVisible(true);
-    setCameraAllowed(false);
-
-    try {
-      const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 720 } },
-        audio: false,
-      });
-      setStream(mediaStream);
-      setViewfinderStatusVisible(false);
-      setCameraAllowed(true);
-    } catch (err) {
-      console.error("Camera error:", err);
-      setViewfinderStatus("Camera access denied — allow it in your browser to continue.");
-      setViewfinderStatusVisible(true);
-      setCameraAllowed(false);
-    }
-  };
-
-  const stopCamera = () => {
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-      setStream(null);
-    }
-  };
-
   const handleFileSelect = async (file) => {
+    stopCamera();
     setError(null);
     setReport(null);
     setSelectedFile(file);
@@ -286,51 +235,55 @@ export default function App() {
     setPreflightWarning(null);
     setCapturedImage(null);
     setError(null);
-    if (!stream) {
-      startCamera();
-    }
+    startCamera();
   };
 
   const captureAndAnalyze = async () => {
     let uploadBlob = selectedFile;
-    let fileName = selectedFile?.name || "capture.jpg";
+    const fileName = selectedFile?.name || "capture.jpg";
 
     if (!uploadBlob) {
-      if (!stream || !videoRef.current || !canvasRef.current) return;
+      if (!streamRef.current || !videoRef.current || !canvasRef.current) return;
 
       const video = videoRef.current;
       const canvas = canvasRef.current;
 
-      const w = video.videoWidth || 720;
-      const h = video.videoHeight || 900;
+      const vw = video.videoWidth || 720;
+      const vh = video.videoHeight || 900;
 
-      const maxDim = 960;
-      let targetW = w;
-      let targetH = h;
-      if (w > maxDim || h > maxDim) {
-        if (w > h) {
-          targetW = maxDim;
-          targetH = Math.round((h * maxDim) / w);
-        } else {
-          targetH = maxDim;
-          targetW = Math.round((w * maxDim) / h);
-        }
+      const rect = viewfinderRef.current?.getBoundingClientRect() || video.getBoundingClientRect();
+      const rawAspect = rect && rect.width > 0 && rect.height > 0 ? rect.width / rect.height : 4 / 5;
+      const cardAspect = rawAspect < 1 ? rawAspect : 4 / 5;
+      const videoAspect = vw / vh;
+
+      // Crop source frame to match the exact object-fit: cover viewfinder area
+      let sx = 0;
+      let sy = 0;
+      let sw = vw;
+      let sh = vh;
+      if (videoAspect > cardAspect) {
+        sw = vh * cardAspect;
+        sx = (vw - sw) / 2;
+      } else if (videoAspect < cardAspect) {
+        sh = vw / cardAspect;
+        sy = (vh - sh) / 2;
       }
+
+      const targetW = Math.max(720, Math.min(960, Math.round(Math.min(sw, sh))));
+      const targetH = Math.round(targetW / cardAspect);
 
       canvas.width = targetW;
       canvas.height = targetH;
       const ctx = canvas.getContext("2d");
 
-      ctx.translate(targetW, 0);
-      ctx.scale(-1, 1);
-      ctx.drawImage(video, 0, 0, targetW, targetH);
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
 
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.75);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
       setCapturedImage(dataUrl);
       setLastCapturedPhoto(dataUrl);
 
       uploadBlob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", 0.75)
+        canvas.toBlob(resolve, "image/jpeg", 0.92)
       );
       if (!uploadBlob) {
         setError("Failed to capture image.");
@@ -358,7 +311,7 @@ export default function App() {
       const formData = new FormData();
       formData.append("image", uploadBlob, fileName);
 
-      const res = await fetch("http://localhost:5000/analyze", {
+      const res = await fetch(getApiEndpoint("/analyze"), {
         method: "POST",
         body: formData,
       });
@@ -400,8 +353,8 @@ export default function App() {
   };
 
   const skinType = (report?.skinType || report?.skin_type || "unclear").toLowerCase();
-  const mappedSkinType = (skinType === "oily" || skinType === "dry" || skinType === "combination") 
-    ? skinType 
+  const mappedSkinType = (skinType === "oily" || skinType === "dry" || skinType === "combination")
+    ? skinType
     : "normal";
   const backdropClass = `backdrop-${mappedSkinType}`;
 
@@ -443,11 +396,10 @@ export default function App() {
             flashActive={flashActive}
             isScanning={isScanning}
             viewfinderStatusVisible={viewfinderStatusVisible}
-            isDisplay={isDisplay}
-            wsStatusText={wsStatusText}
             viewfinderStatus={viewfinderStatus}
             report={report}
             cameraAllowed={cameraAllowed}
+            isFrontCamera={isFrontCamera}
             selectedFile={selectedFile}
             preflightError={preflightError}
             preflightWarning={preflightWarning}
@@ -455,7 +407,9 @@ export default function App() {
             onCapture={captureAndAnalyze}
             onFileSelect={handleFileSelect}
             onClearFile={handleClearFile}
+            onEnableCamera={startCamera}
             onRetry={handleRetry}
+            viewfinderRef={viewfinderRef}
             videoRef={videoRef}
             canvasRef={canvasRef}
           />

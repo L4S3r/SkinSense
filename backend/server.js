@@ -1,45 +1,13 @@
 // =====================================================
-// Meloniq Skin Analyzer — Modular Backend Gateway
-// Serves the API, WebSocket display channel, and static assets
+// Meloniq Skin Analyzer — Public Backend API Server
 // =====================================================
 
-import express from "express";
 import http from "http";
-import path from "path";
-import { fileURLToPath } from "url";
-
 import { PORT } from "./src/config/index.js";
-import apiRoutes from "./src/routes/api.js";
-import { setupWebSocketDisplay } from "./src/websocket/displayChannel.js";
+import { createApp } from "./src/app.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const app = express();
-
-app.use(express.json({ limit: "15mb" }));
-
-// Enable CORS for frontend & ngrok cross-origin access
-app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header(
-    "Access-Control-Allow-Headers",
-    "Origin, X-Requested-With, Content-Type, Accept, ngrok-skip-browser-warning, User-Agent"
-  );
-  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  if (req.method === "OPTIONS") {
-    return res.sendStatus(200);
-  }
-  next();
-});
-
-// Serve Meloniq soap images statically
-app.use("/soaps", express.static(path.join(__dirname, "public/soaps")));
-
-// Mount API routes
-app.use(apiRoutes);
-
-// Create HTTP server and attach WebSocket booth display channel
+const app = createApp();
 const server = http.createServer(app);
-setupWebSocketDisplay(server);
 
 // Socket error handling
 server.on("connection", (socket) => {
@@ -73,8 +41,7 @@ process.on("unhandledRejection", (reason, promise) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`\n Meloniq Backend Gateway running on port ${PORT}`);
+  console.log(`\n Meloniq Backend API running on port ${PORT}`);
   console.log(`   Health Check   : http://localhost:${PORT}/api/health`);
-  console.log(`   Analyze        : http://localhost:${PORT}/analyze`);
-  console.log(`   WebSocket      : ws://localhost:${PORT}/ws/display\n`);
+  console.log(`   Analyze        : http://localhost:${PORT}/analyze\n`);
 });

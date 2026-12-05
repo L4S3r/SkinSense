@@ -1,13 +1,13 @@
 {
   "name": "meloniq-backend",
   "version": "1.0.0",
-  "description": "Meloniq AI Skin Analysis Express + WebSocket Backend",
+  "description": "Meloniq AI Skin Analysis Public Express Backend",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node src/services/soapRecommendation.test.js"
+    "test": "node src/services/soapRecommendation.test.js && node --test src/routes/api.test.js"
   },
   "engines": {
     "node": ">=18"
@@ -16,7 +16,6 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "image-size": "^2.3.0",
-    "multer": "^2.5.0",
-    "ws": "^8.18.0"
+    "multer": "^2.5.0"
   }
 }

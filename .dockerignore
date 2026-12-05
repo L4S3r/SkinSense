@@ -1,0 +1,16 @@
+.git
+.gitignore
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+frontend/dist
+mobile
+scratch
+public_vanilla
+**/*.test.js
+*.log
+*.md
+*.ps1
+FaceChain.py
+codemagic.yaml

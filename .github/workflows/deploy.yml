@@ -1,0 +1,83 @@
+name: Build & Deploy Meloniq to Azure VM
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-meloniq-vm
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Test Backend & Build Frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install backend dependencies & run tests
+        run: |
+          npm --prefix backend ci
+          npm --prefix backend test
+
+      - name: Install frontend dependencies & verify build
+        env:
+          VITE_API_BASE_URL: ""
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+  deploy:
+    name: Pull & Rebuild on Azure VM
+    needs: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy over SSH
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VM_HOST" ] || [ -z "$VM_USER" ] || [ -z "$VM_SSH_KEY" ]; then
+            echo "Missing required secrets: VM_HOST, VM_USER, or VM_SSH_KEY"
+            exit 1
+          fi
+
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new "$VM_USER@$VM_HOST" bash -s <<EOF
+          set -euo pipefail
+          cd /srv/meloniq
+
+          if [ ! -d .git ]; then
+            git init -b master
+            git remote add origin "https://github.com/${REPO}.git"
+          fi
+
+          git fetch origin master
+          git reset --hard origin/master
+
+          if grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' .env 2>/dev/null; then
+            docker compose --profile tunnel up -d --build
+          else
+            docker compose up -d --build
+          fi
+
+          docker image prune -f
+          EOF
+
+          rm -f ~/.ssh/deploy_key
