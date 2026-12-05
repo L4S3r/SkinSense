@@ -64,7 +64,7 @@ export function recommendSoaps(profile, topN = 2) {
 }
 
 /**
- * Extract SkinProfile from Gemini vision report object
+ * Extract SkinProfile from skin analysis report object
  * @param {Object} report
  * @returns {import('../types/soap.js').SkinProfile}
  */

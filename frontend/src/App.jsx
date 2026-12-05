@@ -6,8 +6,9 @@ import ScanPanel from "./components/ScanPanel";
 import ReportPanel from "./components/ReportPanel";
 import ErrorPanel from "./components/ErrorPanel";
 import PdfExportTemplate from "./components/PdfExportTemplate";
-import { getApiEndpoint, getWebSocketUrl } from "./config/api";
+import { getWebSocketUrl } from "./config/api";
 import { downloadReportAsPDF } from "./utils/pdfExporter";
+import { validateImagePreflight } from "./utils/imagePreflight";
 
 export default function App() {
   const [isDisplay] = useState(() => {
@@ -28,6 +29,10 @@ export default function App() {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [wsStatusText, setWsStatusText] = useState("Connecting to scanner…");
   const [backdropActive, setBackdropActive] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [preflightError, setPreflightError] = useState(null);
+  const [preflightWarning, setPreflightWarning] = useState(null);
+  const [isValidatingFile, setIsValidatingFile] = useState(false);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -39,7 +44,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    const skinType = report?.skin_type || "unclear";
+    const skinType = (report?.skinType || report?.skin_type || "unclear").toLowerCase();
 
     if (report) {
       document.body.dataset.skinType = skinType;
@@ -250,39 +255,98 @@ export default function App() {
     }
   };
 
-  const captureAndAnalyze = async () => {
-    if (!stream || !videoRef.current || !canvasRef.current) return;
+  const handleFileSelect = async (file) => {
+    setError(null);
+    setReport(null);
+    setSelectedFile(file);
+    setPreflightError(null);
+    setPreflightWarning(null);
+    setIsValidatingFile(true);
 
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-
-    const w = video.videoWidth || 720;
-    const h = video.videoHeight || 900;
-
-    const maxDim = 640;
-    let targetW = w;
-    let targetH = h;
-    if (w > maxDim || h > maxDim) {
-      if (w > h) {
-        targetW = maxDim;
-        targetH = Math.round((h * maxDim) / w);
-      } else {
-        targetH = maxDim;
-        targetW = Math.round((w * maxDim) / h);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCapturedImage(reader.result);
+        setLastCapturedPhoto(reader.result);
       }
+    };
+    reader.readAsDataURL(file);
+
+    const check = await validateImagePreflight(file);
+    setIsValidatingFile(false);
+    setPreflightWarning(check.warning);
+    if (!check.valid) {
+      setPreflightError(check.error);
     }
+  };
 
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext("2d");
+  const handleClearFile = () => {
+    setSelectedFile(null);
+    setPreflightError(null);
+    setPreflightWarning(null);
+    setCapturedImage(null);
+    setError(null);
+    if (!stream) {
+      startCamera();
+    }
+  };
 
-    ctx.translate(targetW, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, targetW, targetH);
+  const captureAndAnalyze = async () => {
+    let uploadBlob = selectedFile;
+    let fileName = selectedFile?.name || "capture.jpg";
 
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.75);
-    setCapturedImage(dataUrl);
-    setLastCapturedPhoto(dataUrl);
+    if (!uploadBlob) {
+      if (!stream || !videoRef.current || !canvasRef.current) return;
+
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+
+      const w = video.videoWidth || 720;
+      const h = video.videoHeight || 900;
+
+      const maxDim = 960;
+      let targetW = w;
+      let targetH = h;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          targetW = maxDim;
+          targetH = Math.round((h * maxDim) / w);
+        } else {
+          targetH = maxDim;
+          targetW = Math.round((w * maxDim) / h);
+        }
+      }
+
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+
+      ctx.translate(targetW, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.75);
+      setCapturedImage(dataUrl);
+      setLastCapturedPhoto(dataUrl);
+
+      uploadBlob = await new Promise((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.75)
+      );
+      if (!uploadBlob) {
+        setError("Failed to capture image.");
+        return;
+      }
+
+      const check = await validateImagePreflight(uploadBlob);
+      setPreflightWarning(check.warning);
+      if (!check.valid) {
+        setPreflightError(check.error);
+        return;
+      }
+      setPreflightError(null);
+    } else if (preflightError) {
+      return;
+    }
 
     triggerShutterFlash();
     stopCamera();
@@ -291,17 +355,15 @@ export default function App() {
 
     let success = false;
     try {
-      const targetUrl = getApiEndpoint("/api/analyze");
-      const res = await fetch(targetUrl, {
+      const formData = new FormData();
+      formData.append("image", uploadBlob, fileName);
+
+      const res = await fetch("http://localhost:5000/analyze", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "ngrok-skip-browser-warning": "true",
-        },
-        body: JSON.stringify({ image: dataUrl }),
+        body: formData,
       });
 
-      const payload = await res.json();
+      const payload = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         throw new Error(payload.error || "The analysis failed. Please try again.");
@@ -311,7 +373,7 @@ export default function App() {
       setMorphActive(true);
       setTimeout(() => {
         setIsScanning(false);
-        setReport(payload.report);
+        setReport(payload);
       }, 200);
       setTimeout(() => {
         setMorphActive(false);
@@ -330,11 +392,14 @@ export default function App() {
   const handleRetry = () => {
     setReport(null);
     setCapturedImage(null);
+    setSelectedFile(null);
+    setPreflightError(null);
+    setPreflightWarning(null);
     setError(null);
     startCamera();
   };
 
-  const skinType = report?.skin_type || "unclear";
+  const skinType = (report?.skinType || report?.skin_type || "unclear").toLowerCase();
   const mappedSkinType = (skinType === "oily" || skinType === "dry" || skinType === "combination") 
     ? skinType 
     : "normal";
@@ -383,7 +448,13 @@ export default function App() {
             viewfinderStatus={viewfinderStatus}
             report={report}
             cameraAllowed={cameraAllowed}
+            selectedFile={selectedFile}
+            preflightError={preflightError}
+            preflightWarning={preflightWarning}
+            isValidatingFile={isValidatingFile}
             onCapture={captureAndAnalyze}
+            onFileSelect={handleFileSelect}
+            onClearFile={handleClearFile}
             onRetry={handleRetry}
             videoRef={videoRef}
             canvasRef={canvasRef}

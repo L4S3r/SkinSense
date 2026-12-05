@@ -426,6 +426,10 @@ body:not([data-skin-type]):not(.is-scanning) .site-footer {
   transform: scaleX(-1);
 }
 
+.viewfinder .frozen-frame.uploaded-preview {
+  transform: none;
+}
+
 .face-guide {
   position: absolute;
   inset: 0;
@@ -572,6 +576,47 @@ body:not([data-skin-type]):not(.is-scanning) .site-footer {
   text-align: center;
 }
 
+.preflight-message {
+  width: 100%;
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.preflight-error {
+  background: rgba(180, 80, 60, 0.1);
+  border: 1px solid rgba(180, 80, 60, 0.28);
+  color: #A33B2B;
+}
+
+.preflight-warning {
+  background: rgba(176, 134, 48, 0.12);
+  border: 1px solid rgba(176, 134, 48, 0.3);
+  color: #7A5A1A;
+}
+
+.photo-checklist {
+  margin-top: 14px;
+  padding: 10px 14px;
+  width: 100%;
+  border-radius: 12px;
+  background: rgba(244, 246, 240, 0.72);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.photo-checklist-title {
+  font-weight: 600;
+  color: var(--olive);
+  margin-right: 6px;
+}
+
 /* ---------------- Report Panel (Off-White Cream Accent #F4F6F0) ---------------- */
 .report-panel {
   position: relative;
@@ -583,6 +628,8 @@ body:not([data-skin-type]):not(.is-scanning) .site-footer {
   border-radius: 24px;
   padding: 32px 28px 28px;
   box-shadow: 0 24px 50px -20px rgba(67, 78, 63, 0.18);
+  direction: ltr;
+  text-align: left;
 }
 
 .report-panel > * {
@@ -773,6 +820,52 @@ body:not([data-skin-type]):not(.is-scanning) .site-footer {
   font-size: 18px;
   margin: 0 0 14px;
   color: var(--olive);
+}
+
+.moisture-index {
+  margin: 0 0 24px;
+  padding: 16px 18px;
+  background: var(--report-card);
+  border: 1px solid var(--report-border);
+  border-radius: 14px;
+}
+
+.moisture-index-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.moisture-index-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--report-muted);
+}
+
+.moisture-index-value {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--olive);
+}
+
+.moisture-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(85, 97, 74, 0.14);
+  overflow: hidden;
+}
+
+.moisture-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--olive);
+  transition: width 0.5s ease;
 }
 
 .care-tips ul {

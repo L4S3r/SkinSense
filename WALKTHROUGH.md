@@ -6,7 +6,7 @@ A guided tour of this repository: what it is, how the pieces fit together, and h
 
 ## 1. What this project is
 
-**Meloniq** captures a face photo, sends it to a **Google Gemini** vision model (via OpenAI-compatible API), and renders a plain-language skin-type report — skin type, confidence, a short summary, 4-metric observations grid (hydration, pores, texture, tone), and care notes.
+**Meloniq** captures a face photo, sends it to the **Perfect Corp YouCam Skin Analysis API (v2.1)** (or returns mock data when `MOCK=true`), and renders a skin-type report — skin type, moisture index, care tips, and recommended soaps.
 
 It features the **Meloniq Botanical Brand Identity**:
 - **Muted Sage Light** (`#E2E7DA`) global backdrop.
@@ -37,24 +37,23 @@ Meloniq kept only the **webcam-capture pattern** and rebuilt it as a standalone 
 Face-skin/
 ├── backend/                # Modular Express API & WebSocket backend
 │   ├── server.js           # Lightweight server entry point (~40 lines)
-│   ├── ai_service/         # Internal Python FastAPI AI Vision Microservice (main.py, requirements.txt)
 │   ├── src/
 │   │   ├── config/
 │   │   │   └── index.js              # Environment & configuration loading
 │   │   ├── routes/
-│   │   │   └── api.js                # Express API routes (/, /api/health, /api/analyze)
+│   │   │   └── api.js                # Express API routes (/, /api/health, /analyze, /api/analyze)
 │   │   ├── services/
-│   │   │   ├── geminiClient.js       # Gemini OpenAI-compat client, queue & circuit breaker
-│   │   │   ├── reportFormatter.js    # System prompt, JSON parser, normalization & validation
-│   │   │   ├── soapRecommendation.js # Organic soap recommendation & scoring algorithm
-│   │   │   └── processSpawner.js     # Lifecycle manager for Python AI Microservice
+│   │   │   ├── youcamClient.js       # Perfect Corp YouCam v2.1 client & output parser
+│   │   │   ├── recommend.js          # Local care tips & catalog soap recommendations
+│   │   │   ├── reportFormatter.js    # JSON parser, normalization & validation
+│   │   │   └── soapRecommendation.js # Organic soap recommendation & scoring algorithm
 │   │   ├── data/
 │   │   │   └── soapCatalog.js        # Catalog of botanical soaps with key actives & targets
 │   │   ├── websocket/
 │   │   │   └── displayChannel.js     # WebSocket server (/ws/display) & booth display channel
 │   │   └── types/
 │   │       └── soap.js               # JSDoc type definitions
-│   ├── package.json        # backend deps: express, openai, ws, dotenv
+│   ├── package.json        # backend deps: express, multer, ws, dotenv
 │   └── .env.example        # template — copy to .env
 ├── frontend/               # Modular React frontend (Vite)
 │   ├── src/
@@ -98,8 +97,8 @@ Face-skin/
 
 An ES-module Express app (`"type": "module"` in `package.json`).
 
-### API key loading & Gemini Client
-The key is read from `GEMINI_API_KEY` in `.env` (loaded by `dotenv/config`). Gemini is accessed via its OpenAI-compatible endpoint at `https://generativelanguage.googleapis.com/v1beta/openai/` using the `openai` SDK. The model defaults to `gemini-3.6-flash`, with `gemini-3.5-flash-lite` configured as fallback.
+### API key loading & YouCam Client
+The key is read from `YOUCAM_API_KEY` in `backend/.env` (loaded via `dotenv`). When `MOCK=true`, `POST /analyze` returns deterministic mock skin data without calling the external API.
 
 ### The booth display channel
 Express is wrapped in an explicit `http.createServer(app)` with a `WebSocketServer` attached at `/ws/display`. When the mobile app POSTs a photo, `broadcastToDisplays(payload)` sends `{ type: "report", report, image }` to all connected screens.
@@ -130,7 +129,7 @@ Contains design tokens (`--bg: #E2E7DA`, `--olive: #434E3F`, `--bg-raised: #F4F6
 ## 6. End-to-end data flow (booth mode & PDF export)
 
 ```
-Flutter phone            Server (server.js)                Gemini      Big screen (?display)
+Flutter phone            Server (server.js)                YouCam API  Big screen (?display)
 ────────────            ──────────────────                ──────      ─────────────────────
                                                                         WS connect /ws/display
                                                                         ◀── { type: "hello" }

@@ -1,6 +1,6 @@
 # Meloniq — AI Skin Analysis
 
-A modern full-stack web application: it captures a face photo, sends it to a **Google Gemini** vision model (via OpenAI-compatible API), and renders a plain-language skin-type report (skin type, hydration/texture observations, care tips, and publication-ready A4 PDF download). Inspired by the webcam-capture pattern in `FaceChain.py`, but built as a standalone Node/Express + React application with the **Meloniq** botanical brand design system.
+A modern full-stack web application: it captures a face photo, sends it to the **Perfect Corp YouCam Skin Analysis API (v2.1)**, and renders a plain-language skin-type report (skin type, moisture index, care tips, soap recommendations, and publication-ready A4 PDF download). Inspired by the webcam-capture pattern in `FaceChain.py`, but built as a standalone Node/Express + React application with the **Meloniq** botanical brand design system.
 
 It runs two ways:
 
@@ -10,13 +10,13 @@ It runs two ways:
 ## What it does
 
 1. A camera viewfinder is shown (browser `getUserMedia` in React, or the Flutter app's native front camera).
-2. On **Capture**, the frame is captured and sent to your backend (`POST /api/analyze`) as a base64 data URL.
-3. The backend calls Gemini with the image and requests a structured skin report.
-4. The report renders with the Meloniq botanical aesthetic: skin type, confidence, summary, 4-metric observations grid (hydration, texture, pores, tone), and care notes.
+2. On **Capture**, the frame is captured and sent to your backend (`POST /analyze`) as multipart form-data.
+3. The backend calls the Perfect Corp YouCam Skin Analysis API (or returns mock data when `MOCK=true`) and generates local care tips and soap recommendations.
+4. The report renders with the Meloniq botanical aesthetic: skin type, moisture index, care tips, and recommended soaps.
 5. **A4 PDF Export**: Users can download a publication-ready, retina-sharp A4 PDF document (`meloniq-skin-report-YYYY-MM-DD.pdf`) with official Meloniq letterhead, compact photo thumbnail, metric grid, and page numbering.
 6. In booth mode, reports are pushed live to the display screen over WebSockets and remain visible until a new scan is submitted from the phone.
 
-The photo is only ever sent to Gemini for that single request — this app does not store, log, or persist images anywhere.
+The photo is only ever sent to the skin analysis API for that single request — this app does not store, log, or persist images anywhere.
 
 **This is not a medical device.** It gives general, cosmetic skin-type insight only, and explicitly does not diagnose skin conditions. Point people with real skin concerns to a dermatologist.
 
@@ -33,7 +33,7 @@ The photo is only ever sent to Gemini for that single request — this app does 
 ## Requirements
 
 - Node.js 18+
-- A **Google Gemini API key** (from https://aistudio.google.com/apikey)
+- A **Perfect Corp YouCam API key** (or `MOCK=true` in `backend/.env` for local testing)
 - For the web camera: a browser that supports `getUserMedia` and a **secure origin** — `localhost` for dev, or HTTPS if deployed.
 - For booth mode: Flutter 3.x + an Android phone (see [Booth setup](#booth-setup-phone-capture--big-screen)).
 
@@ -53,7 +53,7 @@ The photo is only ever sent to Gemini for that single request — this app does 
    - **Backend Configuration**:
      ```bash
      cp backend/.env.example backend/.env
-     # Set GEMINI_API_KEY to your Google Gemini API key
+     # Set YOUCAM_API_KEY to your Perfect Corp YouCam API key (or MOCK=true for mock mode)
      ```
    - **Frontend Configuration**:
      ```bash
@@ -93,29 +93,15 @@ The photo is only ever sent to Gemini for that single request — this app does 
 
 | Env var | Default | What it does |
 |---|---|---|
-| `GEMINI_API_KEY` | _(none)_ | Your Google Gemini API key (from https://aistudio.google.com/apikey). Required. |
-| `SKIN_ANALYSIS_MODEL` | `gemini-3.6-flash` | Vision model used for skin analysis. Standard model. |
-| `FALLBACK_MODEL` | `gemini-3.5-flash-lite` | Secondary fallback model when primary is quota-exhausted. |
-| `PORT` | `3000` | Port the backend server listens on. |
-
-#### Available Gemini Models (Pros & Cons):
-
-- `gemini-3.6-flash` **(Default - Standard Model)**:
-  - **Pros**: Outstanding vision accuracy, detailed skin observations, fast latency, optimal schema adherence.
-- `gemini-3.5-flash-lite` **(Recommended Fallback)**:
-  - **Pros**: Ultra-fast sub-second latency (<1s response times), lowest token cost, ideal for high-traffic live booths and auto-fallback.
-  - **Cons**: Slightly less detailed observation notes on subtle redness/tone nuances.
-- `gemini-3.5-pro`:
-  - **Pros**: Highest precision vision reasoning, handles uneven lighting best, rich dermatological observation notes.
-  - **Cons**: Higher latency (3-5s per scan), lower free-tier rate limits (15 requests/min).
+| `PORT` | `5000` | Port the backend server listens on. |
+| `YOUCAM_API_KEY` | _(none)_ | Your Perfect Corp YouCam Skin Analysis API key. Required when `MOCK=false`. |
+| `MOCK` | `true` | Set to `true` to return mock skin analysis data without calling the YouCam API. |
 
 ### Frontend (`frontend/.env`)
 
 | Env var | Default | What it does |
 |---|---|---|
-| `VITE_API_BASE_URL` | `http://localhost:3000` | Direct backend API & WebSocket base URL. Point to your mini-server IP/domain when hosting backend remotely. |
-
-Gemini is called through its **OpenAI-compatible endpoint**, so the backend code reuses the `openai` SDK pointed at Google's base URL — no separate Google SDK required.
+| `VITE_API_BASE_URL` | `http://localhost:5000` | Direct backend API & WebSocket base URL. Point to your mini-server IP/domain when hosting backend remotely. |
 
 ## Publication-Ready A4 PDF Export
 
@@ -131,7 +117,7 @@ The application includes a dedicated, off-screen A4 print rendering engine:
 For a conference booth, split capture and display across two devices: an Android phone (Flutter app) is the handheld capture station, and a laptop screen is the display everyone watches. The phone talks to the laptop's backend over the venue LAN; the backend pushes each finished report to the screen over a WebSocket.
 
 ```
-Flutter phone ──POST /api/analyze (photo)──▶ backend ──▶ Gemini
+Flutter phone ──POST /api/analyze (photo)──▶ backend ──▶ YouCam API
      │ shows "Sent!" on success                 │
      │                                           │ broadcast report + photo
 big screen (web ?display) ◀── WebSocket push ────┘
@@ -201,24 +187,23 @@ Then open **http://localhost:3000** (not the LAN IP) in the phone's browser. `bo
 Face-skin/
 ├── backend/                # Modular Express & WebSocket backend entity
 │   ├── server.js           # Lightweight server entry point (~40 lines)
-│   ├── ai_service/         # Internal Python FastAPI AI Vision Microservice (main.py, requirements.txt)
 │   ├── src/
 │   │   ├── config/
 │   │   │   └── index.js              # Environment & configuration loading
 │   │   ├── routes/
-│   │   │   └── api.js                # Express API routes (/, /api/health, /api/analyze)
+│   │   │   └── api.js                # Express API routes (/, /api/health, /analyze, /api/analyze)
 │   │   ├── services/
-│   │   │   ├── geminiClient.js       # Gemini OpenAI-compat client, queue & circuit breaker
-│   │   │   ├── reportFormatter.js    # System prompt, JSON parser, normalization & validation
-│   │   │   ├── soapRecommendation.js # Organic soap recommendation & scoring algorithm
-│   │   │   └── processSpawner.js     # Lifecycle manager for Python AI Microservice
+│   │   │   ├── youcamClient.js       # Perfect Corp YouCam v2.1 client & output parser
+│   │   │   ├── recommend.js          # Local care tips & catalog soap recommendations
+│   │   │   ├── reportFormatter.js    # JSON parser, normalization & validation
+│   │   │   └── soapRecommendation.js # Organic soap recommendation & scoring algorithm
 │   │   ├── data/
 │   │   │   └── soapCatalog.js        # Catalog of botanical soaps with skin concerns & ingredients
 │   │   ├── websocket/
 │   │   │   └── displayChannel.js     # WebSocket server (/ws/display) & booth display channel
 │   │   └── types/
 │   │       └── soap.js               # JSDoc type definitions for soap entities
-│   ├── package.json        # backend deps: express, openai, ws, dotenv
+│   ├── package.json        # backend deps: express, multer, ws, dotenv
 │   ├── .env.example        # template — copy to .env
 │   └── .env                # your real key (gitignored)
 ├── frontend/               # Modular React frontend (Vite)

@@ -11,7 +11,6 @@ import { fileURLToPath } from "url";
 import { PORT } from "./src/config/index.js";
 import apiRoutes from "./src/routes/api.js";
 import { setupWebSocketDisplay } from "./src/websocket/displayChannel.js";
-import { ensureAiServiceRunning } from "./src/services/processSpawner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -74,10 +73,8 @@ process.on("unhandledRejection", (reason, promise) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  ensureAiServiceRunning();
   console.log(`\n Meloniq Backend Gateway running on port ${PORT}`);
   console.log(`   Health Check   : http://localhost:${PORT}/api/health`);
-  console.log(`   API Endpoint   : http://localhost:${PORT}/api/analyze`);
-  console.log(`   Python AI      : http://localhost:8000/health`);
+  console.log(`   Analyze        : http://localhost:${PORT}/analyze`);
   console.log(`   WebSocket      : ws://localhost:${PORT}/ws/display\n`);
 });

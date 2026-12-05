@@ -7,8 +7,7 @@ setup/booth instructions see `README.md`.
 ## What this is
 
 **Meloniq** — a face-photo skin-type analyzer. A camera captures a frame, the
-backend sends it to a **Google Gemini** vision model, and a structured
-skin-type report comes back (skin type, confidence, observations, care tips).
+backend sends it to the **Perfect Corp YouCam Skin Analysis API (v2.1)** (or returns mock data when `MOCK=true`), and local logic builds care tips and soap recommendations.
 
 It runs two ways:
 - **Self-serve web** — browser opens the webcam, captures, renders the report
@@ -23,15 +22,7 @@ that way.
 
 ## Gotchas that will bite you (read these)
 
-- **Gemini via the OpenAI SDK.** `server.js` uses the `openai` npm package but
-  points `baseURL` at `https://generativelanguage.googleapis.com/v1beta/openai/`.
-  It is NOT calling OpenAI. The key is `GEMINI_API_KEY`, the model defaults to
-  `gemini-2.5-flash`. Don't "fix" this back to OpenAI.
-- **Stale docs history.** Earlier commits referenced OpenAI, an
-  `OPENAI_API_KEY` file, and a fake model `gpt-5.6-terra`. That's all migrated
-  away. If you see those names, they're stale — current truth is Gemini + `.env`.
-  (An unused real `OPENAI_API_KEY` file may still sit on disk, gitignored. It's
-  dead; don't wire anything to it, don't print its contents.)
+- **YouCam API v2.1.** `backend/src/services/youcamClient.js` uploads the image and polls `https://yce-api-01.makeupar.com` using `YOUCAM_API_KEY` (or returns mock data when `MOCK=true`).
 - **Server binds `0.0.0.0`, not localhost.** This is intentional — the phone
   reaches the backend over the LAN. Don't change it to `localhost` or booth
   mode breaks.
@@ -48,17 +39,16 @@ that way.
 ```
 backend/                  # Modular Express API + WebSocket server
   server.js               # Lightweight entry point (~40 lines) assembling Express, WebSocket & routes
-  ai_service/             # Internal Python FastAPI AI Vision Microservice (main.py, requirements.txt)
   src/
     config/
       index.js            # Environment variables & runtime constants
     routes/
-      api.js              # Express API routes (/, /api/health, /api/analyze)
+      api.js              # Express API routes (/, /api/health, /analyze, /api/analyze)
     services/
-      geminiClient.js     # Gemini OpenAI-compat client, concurrency queue, quota tracking & circuit breaker
-      reportFormatter.js  # System prompt, JSON parser, normalization & validation
+      youcamClient.js     # Perfect Corp YouCam v2.1 client & output parser
+      recommend.js        # Local care tips & catalog soap recommendations
+      reportFormatter.js  # JSON parser, normalization & validation
       soapRecommendation.js # Extracts skin profile & ranks matched organic soaps
-      processSpawner.js   # Lifecycle manager & spawner for Python AI Microservice
     data/
       soapCatalog.js      # Catalog of botanical soaps with skin concerns & active ingredients
     websocket/
@@ -122,10 +112,9 @@ This repository uses **Graphify** to maintain a queryable knowledge graph of the
 ### Backend (`backend/.env`)
 | var | default | note |
 |---|---|---|
-| `GEMINI_API_KEY` | — | required (from Google AI Studio) |
-| `SKIN_ANALYSIS_MODEL` | `gemini-3.6-flash` | standard model (fallback: `gemini-3.5-flash-lite`, options: `gemini-3.5-pro`) |
-| `FALLBACK_MODEL` | `gemini-3.5-flash-lite` | secondary fallback model when primary is quota-exhausted |
-| `PORT` | `3000` | port backend listens on |
+| `PORT` | `5000` | port backend listens on |
+| `YOUCAM_API_KEY` | — | required when `MOCK=false` |
+| `MOCK` | `true` | set to `true` for mock analysis output |
 
 ### Frontend (`frontend/.env`)
 | var | default | note |
@@ -159,7 +148,7 @@ WebSocket broadcast round-trip against a valid key.
 ## Modularity & Code Organization Rules (Strict Guideline)
 
 - **No Monolithic Files**: Never write or group core application logic, routes, configurations, or services into a single big monolithic file. Always decouple features into focused, single-responsibility files and subdirectories (`src/config/`, `src/routes/`, `src/services/`, `src/websocket/`, `src/components/`).
-- **Single Responsibility Principle**: Each service file must handle one domain (e.g., `geminiClient.js` for API calls & circuit breaker, `reportFormatter.js` for parsing/validation, `displayChannel.js` for WebSockets, `processSpawner.js` for process management).
+- **Single Responsibility Principle**: Each service file must handle one domain (e.g., `youcamClient.js` for API calls & parsing, `recommend.js` for tips & soap matching, `reportFormatter.js` for validation, `displayChannel.js` for WebSockets).
 - **Maintainability & Easy Debugging**: Keeping files small and decoupled (<150-200 lines) ensures features are easy to debug, test, and extend without risking side effects across unrelated logic.
 
 ## Conventions / expectations

@@ -167,7 +167,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       // Compress the image before encoding. The raw JPEG from ResolutionPreset.medium
       // is typically 1.5–4 MB on Android, which can take 10–30 s to upload over a
       // congested booth Wi-Fi. Compressing to 800 px wide / quality 75 brings it to
-      // ~80–150 KB while keeping enough detail for Gemini's vision analysis.
+      // ~80–150 KB while keeping enough detail for skin analysis.
       final Uint8List bytes = await FlutterImageCompress.compressWithList(
         rawBytes,
         minWidth: 800,
